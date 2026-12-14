@@ -5,13 +5,13 @@
   </picture>
 </p>
 
-Reconciles your iPhone photo library against your [Immich](https://immich.app) server. When you delete a photo on your phone, `cairn` moves the matching asset on Immich to Trash. That's the whole job.
+Reconciles your phone's photo library against your [Immich](https://immich.app) server. When you delete a photo on your phone, `cairn` moves the matching asset on Immich to Trash. That's the whole job.
 
 `cairn` is not affiliated with Immich; it talks to Immich over its public API.
 
 ## Is this safe to try on a server I care about?
 
-`cairn` never permanently deletes anything. Every photo it removes lands in Immich's Trash (30-day retention by default) with a `cairn/v1/run/<id>` tag, so restoring is one tap. The first run on any device is forced into dry-run, regardless of settings. Every subsequent run previews every candidate before you confirm. There's a configurable 14-day quarantine window between when iOS confirms a deletion and when `cairn` propagates it to Immich, so an accidental tap has time to surface. A percent-of-library safety rail aborts any run that would touch more than 1% of matched assets (configurable). The full safety model is documented in [Safety model](#safety-model) below; the code that enforces it lives in [`Sources/CairnCore/SafetyRails.swift`](Sources/CairnCore/SafetyRails.swift).
+`cairn` never permanently deletes anything. Every photo it removes lands in Immich's Trash (30-day retention by default) with a `cairn/v1/run/<id>` tag. The first scan on any device creates a baseline and moves nothing. Every later run previews candidates before you confirm. Deletions wait through a 14-day quarantine. iOS receives PhotoKit deletion events; the initial Android app detects absence during a full scan that you start manually. A percent-of-library safety rail aborts runs above 1% of matched assets (configurable on iOS). The full safety model is documented in [Safety model](#safety-model) below; the shared safety logic lives in [`Sources/CairnCore/SafetyRails.swift`](Sources/CairnCore/SafetyRails.swift).
 
 <p align="center">
   <img src="docs/screenshots/status-light.png" width="220" alt="Status screen" />
@@ -31,7 +31,7 @@ Reconciles your iPhone photo library against your [Immich](https://immich.app) s
 
 ## Why
 
-The Immich iOS app uploads; it doesn't reap. If you rely on its automatic upload and delete from your iPhone, the server copy stays forever. `cairn` closes that gap.
+The Immich mobile app uploads; it doesn't reap. If you rely on automatic upload and delete from your phone, the server copy stays forever. `cairn` closes that gap.
 
 It's deliberately narrow:
 
@@ -42,9 +42,9 @@ It's deliberately narrow:
 ## How it works
 
 1. **Content identity is SHA1.** Immich's `AssetResponseDto.checksum` is the canonical identifier; everything `cairn` does is keyed on it.
-2. **Ever-seen set.** `cairn` keeps a local persistent set of every SHA1 it has observed on this device. This distinguishes "photo the user deleted from this iPhone" from "photo that was never on this iPhone" (e.g. a Mac-only upload).
-3. **Confirmed-deletion signal.** On iOS, `cairn` subscribes to `PHPhotoLibrary.fetchPersistentChanges(since:)` and gets a direct event when iOS soft-deletes a photo, before the 30-day Recently Deleted purge even starts. That's the positive signal; absence from the current library is the fallback.
-4. **Quarantine window.** Confirmed deletions age for a configurable window (default 14 days) before they're eligible to move to Immich's Trash, so an accidental mass-offload has time to be caught.
+2. **Ever-seen set.** `cairn` keeps a local persistent set of every SHA1 it has observed on this device. This distinguishes "photo the user deleted from this phone" from "photo that was never on this phone" (e.g. a desktop-only upload).
+3. **Deletion signal.** On iOS, `cairn` subscribes to `PHPhotoLibrary.fetchPersistentChanges(since:)` and gets a direct event when iOS soft-deletes a photo. The Android MVP compares full MediaStore scans when the user requests a scan.
+4. **Quarantine window.** Confirmed deletions age for 14 days before they're eligible to move to Immich's Trash, so an accidental mass-offload has time to be caught. On Android, the timer starts when a scan first detects the missing item.
 5. **Safety rails.** Trash, never permanent delete; percent threshold with an absolute floor; empty-local-library abort; first-run dry-run; sanity check on empty server responses.
 6. **Run tags.** Every run writes a tag `cairn/v1/run/<run_id>` onto every affected asset on Immich. The tag plus Immich's 30-day Trash retention form the undo surface.
 7. **Append-only local journal.** A JSONL file records every step of every run (planned, tagged, trashed, restored, failed) for forensics and restore.
@@ -56,6 +56,8 @@ The full design is in [`ARCHITECTURE.md`](ARCHITECTURE.md), which covers the ide
 **[App Store (free, no ads)](https://apps.apple.com/app/id6763392945).** Current public release.
 
 **From source (iOS app):** see [`iOS/README.md`](iOS/README.md). Short version: Xcode 16+, `make install && make generate`, set your development team in Xcode once, `Cmd-R`.
+
+**From source (Android app):** see [`android/README.md`](android/README.md). This is an early, foreground-only MVP; restore/history, exclusions, settings, and background scans are not implemented yet. Open the `android/` directory in Android Studio, or build with `gradle -p android :app:assembleDebug`.
 
 **From source (CLI):** `swift build && swift run cairn --help`. Works on macOS 14+; talks to any Immich server reachable from your shell.
 
@@ -78,7 +80,7 @@ swift run cairn diagnose                                 # visibility classes + 
 
 `cairn` is destructive-by-intent, so the safety model is the product:
 
-- **Two signals before acting.** "No longer in library" plus "iOS confirmed the deletion" (strict mode), or the quarantine window alone (trusting mode, default).
+- **Deletion confidence.** On iOS, strict mode requires a PhotoKit deletion event; trusting mode uses the quarantine window. Android currently detects absence during a full scan and waits through the same 14-day quarantine.
 - **Preview before confirm.** Every run shows you the candidate list and an Immich-side summary before anything touches the server.
 - **Trash, not delete.** `cairn` only calls `DELETE /api/assets {force: false}`; assets land in Immich's Trash with 30 days of retention. Restoration is one tap.
 - **Percent cap + floor.** A run that would touch more than N% of matched assets aborts without touching the server, unless the candidate count is below the floor (prevents small-library spurious aborts).
@@ -107,7 +109,7 @@ Past the 30-day Immich retention window, whatever Immich's configured retention 
 ## Privacy
 
 - **No telemetry, analytics, crash reporting, or ads.** `cairn` makes network requests only to your Immich server.
-- **Credentials stay on-device.** Server URL and API key live in the iOS Keychain.
+- **Credentials stay on-device.** The iOS app uses Keychain; Android encrypts the API key with Android Keystore.
 - **No third parties.** There is no "`cairn` backend." The app runs locally; the CLI runs locally.
 - **Your Immich server is your Immich server.** `cairn` sends authenticated requests to it using your API key; what that server logs or retains is your call, not ours.
 

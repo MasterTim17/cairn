@@ -11,8 +11,11 @@ path.
 ## Status snapshot
 
 cairn shipped to the App Store as v0.3.1, build 58 on TestFlight. The
-core deletion-propagation pipeline is complete end-to-end. The two
-significant in-flight workstreams are (a) closing audit findings
+core iOS deletion-propagation pipeline is complete end-to-end. An
+initial Android MVP now lives in `android/`; it supports foreground
+scans and confirmed trash runs, but not background sync, restore/history,
+exclusions, or iOS feature parity. The significant in-flight workstreams
+are (a) closing audit findings
 from a pre-launch code review (see `notes/audit-synthesis.md` for the
 prioritized list), and (b) the session-auth path for `/sync/*`
 endpoints (the incremental server sync feature is wired but

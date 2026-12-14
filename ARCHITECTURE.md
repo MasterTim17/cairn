@@ -26,6 +26,7 @@ Sources/
   CairnIOSCore/       # iOS-side: SwiftData/Keychain/PhotoKit/UserDefaults impls + SwiftUI screens.
     UI/               # All SwiftUI views (palette, tokens, primitives, screens, root).
   CairnCLI/           # `cairn` command-line tool (verify / dry-run / trash / restore / journal / history / diagnose).
+android/              # Native Kotlin Android app. See android/README.md.
 Tests/
   CairnCoreTests/
   CairnIOSCoreTests/
@@ -46,6 +47,12 @@ CONTRIBUTING.md       # How to contribute.
 README.md
 LICENSE               # MIT
 ```
+
+The Android app is currently an independent Kotlin implementation of the
+core deletion flow rather than a shared Kotlin Multiplatform module. Its
+MediaStore scan, Keystore-backed credentials, and SQLite reconciliation state
+live under `android/app/`; initial limitations and build instructions are in
+[`android/README.md`](android/README.md).
 
 ## Reference: Immich source
 

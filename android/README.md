@@ -1,0 +1,90 @@
+# cairn for Android
+
+This is the first Android implementation of cairn's deletion-propagation
+workflow. It is a native Kotlin app and keeps Android-specific code separate
+from the iOS app.
+
+## Build and run
+
+Open the `android/` directory in Android Studio (or build it with Gradle):
+
+```sh
+gradle -p android :app:assembleDebug
+```
+
+The build requires JDK 17+, Gradle 8.9+, and Android SDK platform 35.
+
+## Install on Windows
+
+### Prepare the build environment
+
+1. Install Android Studio. In **Tools > SDK Manager**, install **Android SDK Platform 35** and **Android SDK Platform-Tools**.
+2. Make sure JDK 17 or newer is selected for Gradle. Android Studio's bundled JDK can be selected in **Settings > Build, Execution, Deployment > Build Tools > Gradle**.
+3. Install Gradle 8.9 or newer and add its `bin` directory to your `PATH`. This repository does not include the Gradle wrapper (`gradlew`), so the `gradle` command must be available globally. See the [Gradle installation guide](https://gradle.org/install/).
+4. Open a new PowerShell window and verify the tools are available:
+
+  ```powershell
+  java -version
+  gradle --version
+  adb version
+  ```
+
+### Build the debug APK
+
+From the repository root, run:
+
+```powershell
+gradle -p .\android :app:assembleDebug
+```
+
+The APK is created at `android\app\build\outputs\apk\debug\app-debug.apk`.
+
+### Install on a device
+
+Enable **Developer options** and **USB debugging** on an Android device, connect it to the PC, and accept the debugging prompt on the device. Then run these commands from the repository root:
+
+```powershell
+adb devices
+adb install -r .\android\app\build\outputs\apk\debug\app-debug.apk
+```
+
+Alternatively, open the `android/` directory in Android Studio, select a device or emulator, and press **Run** to build and install the app.
+
+On first launch, grant full access to photos and videos. Configure the Immich server URL and an API key with `asset.read`, `asset.delete`, `tag.create`, and `tag.asset` permissions. The app requires Android 8.0 (API 26) or newer.
+
+## Build with GitHub Actions
+
+The `Android debug APK` workflow builds the app on GitHub when Android files are pushed to `main` or included in a pull request. It can also be started manually from the repository's **Actions** tab. After a successful run, download `cairn-android-debug-apk` from the run's **Artifacts** section. The artifact is retained for 7 days and can be installed with the `adb install` command above.
+
+Limited photo-picker access is intentionally rejected because an incomplete
+library could create false deletion candidates; grant full access to photos
+and videos when prompted.
+
+The API key needs Immich's `asset.read`, `asset.delete`, `tag.create`, and
+`tag.asset` permissions.
+
+## Current behavior
+
+- Connects to an Immich server with an API key and encrypts the key using the
+  Android Keystore.
+- Hashes local MediaStore photos and videos with SHA1, matching Immich's
+  content identity.
+- Retains the first checksum for each still-present MediaStore ID so edits to a
+  photo do not make its original Immich asset look like a phone deletion.
+- Uses the first complete scan only as a baseline.
+- Tracks missing checksums, waits 14 days, then shows matching Immich assets
+  for review. It never removes files from the phone.
+- Enforces the empty-library and 1% mass-delete safety checks.
+- Tags each confirmed run and moves assets to Immich Trash (`force: false`).
+- Keeps observed and quarantine state separate for each server URL and Immich
+  user.
+
+This initial version scans only when the user opens the app and taps the scan
+button. Background scheduling, restore/run history, exclusions, settings, and
+the iOS persistent-change optimizations are not part of this first Android
+milestone. A scan fails visibly if any media item cannot be read; it does not
+silently treat unreadable items as deletions.
+
+For plain HTTP, the app only accepts local hosts/private addresses; use HTTPS
+for a publicly reachable Immich server. The API key is sent to the server URL
+entered by the user.
