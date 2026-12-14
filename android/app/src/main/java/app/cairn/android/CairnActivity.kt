@@ -73,7 +73,7 @@ class CairnActivity : Activity() {
         serverInput = EditText(this).apply {
             hint = "photos.example.com"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            singleLine = true
+            setSingleLine(true)
             setTextColor(ink)
             setHintTextColor(muted)
         }
@@ -82,7 +82,7 @@ class CairnActivity : Activity() {
         apiKeyInput = EditText(this).apply {
             hint = "Immich API key"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            singleLine = true
+            setSingleLine(true)
             setTextColor(ink)
             setHintTextColor(muted)
         }
@@ -362,14 +362,14 @@ class CairnActivity : Activity() {
         return this
     }
 
-    private fun View.withTop(value: Int): View {
+    private fun <T : View> T.withTop(value: Int): T {
         layoutParams = (layoutParams as? LinearLayout.LayoutParams ?: matchWrap()).apply {
             topMargin = dp(value)
         }
         return this
     }
 
-    private fun View.withBottom(value: Int): View {
+    private fun <T : View> T.withBottom(value: Int): T {
         layoutParams = (layoutParams as? LinearLayout.LayoutParams ?: matchWrap()).apply {
             bottomMargin = dp(value)
         }
