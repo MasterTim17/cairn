@@ -15,6 +15,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.util.Log
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.Executors
@@ -192,6 +193,11 @@ class CairnActivity : Activity() {
         candidateText.text = ""
         presenceText.text = ""
         trashButton.isEnabled = false
+        Log.i(
+            SCAN_LOG_TAG,
+            "Scan started; albumScope=${if (allAlbumsSelected) "all" else "selected"}, " +
+                "selectedAlbumCount=${if (allAlbumsSelected) "all" else selectedAlbumIds.size}"
+        )
         setBusy(true, "Reading your phone library…")
         executor.execute {
             try {
@@ -202,6 +208,7 @@ class CairnActivity : Activity() {
                         runOnUiThread { statusText.text = "Hashing selected media: $completed of $total" }
                     }
                 }
+                Log.i(SCAN_LOG_TAG, "Local hashing complete; mediaCount=${hashScan.items.size}")
                 if (hashScan.items.isEmpty()) {
                     val reason = if (!allAlbumsSelected && selectedAlbumIds.isEmpty()) {
                         "No albums are selected."
@@ -220,6 +227,14 @@ class CairnActivity : Activity() {
                 val serverChecksums = serverAssets.mapTo(HashSet()) { it.checksum }
                 val foundInImmich = hashScan.items.count { it.checksum in serverChecksums }
                 val missingFromImmich = hashScan.items.filterNot { it.checksum in serverChecksums }
+                Log.i(
+                    SCAN_LOG_TAG,
+                    "Immich metadata lookup complete; assetCount=${serverAssets.size}, " +
+                        "matchedLocalCount=$foundInImmich, missingLocalCount=${missingFromImmich.size}"
+                )
+                missingFromImmich.forEach { item ->
+                    Log.i(SCAN_LOG_TAG, "Local media not found in Immich; name=${item.name}, sha1=${item.checksum}")
+                }
                 val reconciliation = db.reconcile(
                     currentMediaChecksums = currentMediaChecksums,
                     serverAssets = serverAssets,
@@ -227,6 +242,7 @@ class CairnActivity : Activity() {
                     quarantineMillis = QUARANTINE_DAYS * DAY_MILLIS
                 )
                 if (reconciliation.isBaseline) {
+                    Log.i(SCAN_LOG_TAG, "Baseline established; no deletion candidates were produced")
                     runOnUiThread {
                         renderScanResult(
                             hashScan = hashScan,
@@ -242,11 +258,21 @@ class CairnActivity : Activity() {
                     if (candidates.size > DELETE_FLOOR && denominator > 0 &&
                         candidates.size.toDouble() / denominator > DELETE_CAP
                     ) {
+                        Log.w(
+                            SCAN_LOG_TAG,
+                            "Safety threshold stopped reconciliation; candidateCount=${candidates.size}, " +
+                                "observedAssetCount=$denominator"
+                        )
                         throw IOException(
                             "Safety stop: ${candidates.size} candidates exceed the 1% limit for " +
                                 "$denominator previously observed server assets. No changes were made."
                         )
                     }
+                    Log.i(
+                        SCAN_LOG_TAG,
+                        "Reconciliation complete; trashCandidateCount=${reconciliation.candidates.size}, " +
+                            "quarantinedCount=${reconciliation.pendingCount}"
+                    )
                     runOnUiThread {
                         renderReconciliation(
                             reconciliation = reconciliation,
@@ -257,6 +283,7 @@ class CairnActivity : Activity() {
                     }
                 }
             } catch (error: Exception) {
+                Log.e(SCAN_LOG_TAG, "Scan failed; errorType=${error.javaClass.simpleName}")
                 runOnUiThread {
                     pendingCandidates = emptyList()
                     trashButton.isEnabled = false
@@ -621,6 +648,7 @@ class CairnActivity : Activity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private companion object {
+        const val SCAN_LOG_TAG = "CairnScan"
         const val MEDIA_PERMISSION_REQUEST = 100
         const val QUARANTINE_DAYS = 14
         const val DAY_MILLIS = 24 * 60 * 60 * 1000L

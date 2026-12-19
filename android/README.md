@@ -93,3 +93,18 @@ silently treat unreadable items as deletions.
 For plain HTTP, the app only accepts local hosts/private addresses; use HTTPS
 for a publicly reachable Immich server. The API key is sent to the server URL
 entered by the user.
+
+## Capture scan diagnostics
+
+The app writes scan progress to Android's log under the `CairnScan` tag. To
+capture a fresh scan on Windows with ADB:
+
+```powershell
+adb logcat -c
+# Run "Scan phone library" in cairn and wait for it to finish.
+adb logcat -d -s CairnScan:I > "$env:USERPROFILE\Desktop\cairn-scan.log"
+```
+
+The diagnostic lines include filenames and SHA1 checksums for local media that
+did not match Immich. Review or redact those details before sharing the log.
+They do not include the Immich API key or server URL.
