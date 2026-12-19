@@ -67,8 +67,12 @@ The API key needs Immich's `asset.read`, `asset.delete`, `tag.create`, and
 
 - Connects to an Immich server with an API key and encrypts the key using the
   Android Keystore.
-- Hashes local MediaStore photos and videos with SHA1, matching Immich's
-  content identity.
+- Lets you select specific MediaStore albums/folders (or scan all of them) and
+  hashes only the photos and videos in that selection with SHA1, matching
+  Immich's content identity. The default is all albums; selecting none scans
+  nothing.
+- Shows which selected phone items have a matching checksum in Immich and
+  lists the items that are not found there.
 - Retains the first checksum for each still-present MediaStore ID so edits to a
   photo do not make its original Immich asset look like a phone deletion.
 - Uses the first complete scan only as a baseline.
@@ -77,7 +81,8 @@ The API key needs Immich's `asset.read`, `asset.delete`, `tag.create`, and
 - Enforces the empty-library and 1% mass-delete safety checks.
 - Tags each confirmed run and moves assets to Immich Trash (`force: false`).
 - Keeps observed and quarantine state separate for each server URL and Immich
-  user.
+  user and album selection. Changing the selected albums starts a separate
+  first-scan baseline for that selection.
 
 This initial version scans only when the user opens the app and taps the scan
 button. Background scheduling, restore/run history, exclusions, settings, and

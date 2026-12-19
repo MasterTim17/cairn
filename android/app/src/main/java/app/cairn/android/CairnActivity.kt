@@ -10,6 +10,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -24,18 +25,27 @@ class CairnActivity : Activity() {
     private lateinit var serverInput: EditText
     private lateinit var apiKeyInput: EditText
     private lateinit var connectButton: Button
+    private lateinit var albumsButton: Button
     private lateinit var syncButton: Button
     private lateinit var trashButton: Button
     private lateinit var statusText: TextView
     private lateinit var resultText: TextView
+    private lateinit var presenceText: TextView
+    private lateinit var missingList: LinearLayout
+    private lateinit var candidateText: TextView
     private lateinit var candidateList: LinearLayout
     private var currentApi: ImmichApi? = null
     private var database: CairnDatabase? = null
+    private var currentServerUrl: String? = null
+    private var currentUserId: String? = null
+    private var allAlbumsSelected = true
+    private var selectedAlbumIds: Set<String> = emptySet()
     private var pendingCandidates: List<ImmichApi.ServerAsset> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         credentialStore = CredentialStore(this)
+        loadAlbumSelection()
         buildScreen()
         try {
             credentialStore.read()?.let { credentials ->
@@ -99,8 +109,18 @@ class CairnActivity : Activity() {
         content.addView(syncButton, matchWrap().withTop(12))
         syncButton.setOnClickListener { scan() }
 
+        albumsButton = button(albumSelectionLabel())
+        content.addView(albumsButton, matchWrap().withTop(8))
+        albumsButton.setOnClickListener { selectAlbums() }
+
         resultText = label("", 15f, ink).withTop(18)
         content.addView(resultText)
+        presenceText = label("", 14f, ink).withTop(10)
+        content.addView(presenceText)
+        missingList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(missingList)
+        candidateText = label("", 14f, ink).withTop(14)
+        content.addView(candidateText)
         candidateList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(candidateList)
         trashButton = button("Move listed candidates to Immich Trash")
@@ -127,6 +147,8 @@ class CairnActivity : Activity() {
             return
         }
         currentApi = null
+        currentServerUrl = null
+        currentUserId = null
         database?.close()
         database = null
         pendingCandidates = emptyList()
@@ -135,13 +157,15 @@ class CairnActivity : Activity() {
             try {
                 val api = ImmichApi(serverUrl, apiKey)
                 val userId = api.verify()
-                val databaseName = databaseName(serverUrl, userId)
+                val databaseName = databaseName(serverUrl, userId, selectedAlbumIds, allAlbumsSelected)
                 val newDatabase = CairnDatabase(this, databaseName)
                 credentialStore.save(serverUrl, apiKey)
                 runOnUiThread {
                     database?.close()
                     database = newDatabase
                     currentApi = api
+                    currentServerUrl = serverUrl
+                    currentUserId = userId
                     syncButton.isEnabled = true
                     setBusy(false, "Connected to Immich. Scan your phone library when ready.")
                 }
@@ -164,24 +188,38 @@ class CairnActivity : Activity() {
         }
         pendingCandidates = emptyList()
         candidateList.removeAllViews()
+        missingList.removeAllViews()
+        candidateText.text = ""
+        presenceText.text = ""
         trashButton.isEnabled = false
         setBusy(true, "Reading your phone library…")
         executor.execute {
             try {
-                val currentMediaChecksums = MediaLibrary(this).hashAll { completed, total ->
+                val selectedIds = if (allAlbumsSelected) null else selectedAlbumIds
+                val mediaLibrary = MediaLibrary(this)
+                val hashScan = mediaLibrary.hashAll(selectedIds) { completed, total ->
                     if (completed % 20 == 0 || completed == total) {
-                        runOnUiThread { statusText.text = "Hashing phone media: $completed of $total" }
+                        runOnUiThread { statusText.text = "Hashing selected media: $completed of $total" }
                     }
                 }
-                if (currentMediaChecksums.isEmpty()) {
-                    throw IllegalStateException("No local photos or videos were found. No changes were made.")
+                if (hashScan.items.isEmpty()) {
+                    val reason = if (!allAlbumsSelected && selectedAlbumIds.isEmpty()) {
+                        "No albums are selected."
+                    } else {
+                        "No photos or videos were found in the selected albums."
+                    }
+                    throw IllegalStateException("$reason No changes were made.")
                 }
+                val currentMediaChecksums = hashScan.checksumsByLocalId
                 val localChecksums = currentMediaChecksums.values.toSet()
                 runOnUiThread { statusText.text = "Checking Immich assets…" }
                 val serverAssets = api.listAssets()
                 if (serverAssets.isEmpty()) {
                     throw IllegalStateException("Immich returned no assets. No changes were made.")
                 }
+                val serverChecksums = serverAssets.mapTo(HashSet()) { it.checksum }
+                val foundInImmich = hashScan.items.count { it.checksum in serverChecksums }
+                val missingFromImmich = hashScan.items.filterNot { it.checksum in serverChecksums }
                 val reconciliation = db.reconcile(
                     currentMediaChecksums = currentMediaChecksums,
                     serverAssets = serverAssets,
@@ -190,8 +228,11 @@ class CairnActivity : Activity() {
                 )
                 if (reconciliation.isBaseline) {
                     runOnUiThread {
-                        renderResult(
-                            "First scan complete. ${currentMediaChecksums.size} phone media items are now the safety baseline. " +
+                        renderScanResult(
+                            hashScan = hashScan,
+                            foundInImmich = foundInImmich,
+                            missingFromImmich = missingFromImmich,
+                            message = "First scan complete. ${currentMediaChecksums.size} selected media items are now the safety baseline. " +
                                 "Nothing was deleted. Scan again after deleting a phone item to review it."
                         )
                     }
@@ -206,13 +247,23 @@ class CairnActivity : Activity() {
                                 "$denominator previously observed server assets. No changes were made."
                         )
                     }
-                    runOnUiThread { renderReconciliation(reconciliation) }
+                    runOnUiThread {
+                        renderReconciliation(
+                            reconciliation = reconciliation,
+                            hashScan = hashScan,
+                            foundInImmich = foundInImmich,
+                            missingFromImmich = missingFromImmich
+                        )
+                    }
                 }
             } catch (error: Exception) {
                 runOnUiThread {
                     pendingCandidates = emptyList()
                     trashButton.isEnabled = false
                     resultText.text = ""
+                    presenceText.text = ""
+                    missingList.removeAllViews()
+                    candidateText.text = ""
                     candidateList.removeAllViews()
                     setBusy(false, "Scan stopped: ${error.message ?: "Unexpected error"}. No assets were moved.")
                 }
@@ -220,7 +271,35 @@ class CairnActivity : Activity() {
         }
     }
 
-    private fun renderReconciliation(result: CairnDatabase.Reconciliation) {
+    private fun renderScanResult(
+        hashScan: MediaLibrary.HashScan,
+        foundInImmich: Int,
+        missingFromImmich: List<MediaLibrary.HashedMedia>,
+        message: String
+    ) {
+        resultText.text = message
+        presenceText.text = "In Immich: $foundInImmich of ${hashScan.items.size}. Not found in Immich: ${missingFromImmich.size}."
+        missingList.removeAllViews()
+        missingFromImmich.forEach { item ->
+            missingList.addView(
+                label("Not found: ${item.name}", 14f, 0xFF8A3F2B.toInt()).withTop(5)
+            )
+        }
+    }
+
+    private fun renderReconciliation(
+        reconciliation: CairnDatabase.Reconciliation,
+        hashScan: MediaLibrary.HashScan,
+        foundInImmich: Int,
+        missingFromImmich: List<MediaLibrary.HashedMedia>
+    ) {
+        renderScanResult(
+            hashScan = hashScan,
+            foundInImmich = foundInImmich,
+            missingFromImmich = missingFromImmich,
+            message = "Scan complete."
+        )
+        val result = reconciliation
         pendingCandidates = result.candidates
         val candidateCount = result.candidates.size
         val message = buildString {
@@ -233,9 +312,9 @@ class CairnActivity : Activity() {
                 append(" waiting for the 14-day safety period.")
             }
             if (candidateCount == 0 && result.pendingCount == 0) append("\nEverything is in sync.")
-            append("\n\nReview the names below. Nothing moves until you confirm.")
+            append("\nThese are server assets missing from your selected albums.")
         }
-        resultText.text = message
+        candidateText.text = message
         candidateList.removeAllViews()
         result.candidates.forEach { asset ->
             candidateList.addView(
@@ -249,6 +328,9 @@ class CairnActivity : Activity() {
     private fun renderResult(message: String) {
         pendingCandidates = emptyList()
         resultText.text = message
+        presenceText.text = ""
+        missingList.removeAllViews()
+        candidateText.text = ""
         candidateList.removeAllViews()
         trashButton.isEnabled = false
         setBusy(false, "Scan complete.")
@@ -326,8 +408,158 @@ class CairnActivity : Activity() {
         }
     }
 
+    private fun selectAlbums() {
+        if (!hasFullMediaPermission()) {
+            requestMediaPermission()
+            return
+        }
+        setBusy(true, "Finding albums and folders…")
+        executor.execute {
+            try {
+                val albums = MediaLibrary(this).listAlbums()
+                runOnUiThread {
+                    setBusy(false, "Choose which albums and folders to scan.")
+                    if (albums.isEmpty()) {
+                        showStatus("No albums were found. Check photo and video access.")
+                    } else {
+                        showAlbumSelectionDialog(albums)
+                    }
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    setBusy(false, "Could not read albums: ${error.message ?: "Unexpected error"}")
+                }
+            }
+        }
+    }
+
+    private fun showAlbumSelectionDialog(albums: List<MediaLibrary.Album>) {
+        val choices = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        val allCheckbox = CheckBox(this).apply {
+            text = "All albums and folders"
+            isChecked = allAlbumsSelected
+        }
+        choices.addView(allCheckbox)
+
+        val albumCheckboxes = albums.map { album ->
+            CheckBox(this).apply {
+                text = "${album.name} (${album.itemCount})"
+                isChecked = allAlbumsSelected || album.id in selectedAlbumIds
+                tag = album.id
+                setPadding(dp(24), 0, 0, 0)
+            }
+        }
+        albumCheckboxes.forEach(choices::addView)
+
+        var updatingChecks = false
+        allCheckbox.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingChecks) {
+                updatingChecks = true
+                albumCheckboxes.forEach { it.isChecked = isChecked }
+                updatingChecks = false
+            }
+        }
+        albumCheckboxes.forEach { checkbox ->
+            checkbox.setOnCheckedChangeListener { _, isChecked ->
+                if (!updatingChecks && !isChecked && allCheckbox.isChecked) {
+                    updatingChecks = true
+                    allCheckbox.isChecked = false
+                    updatingChecks = false
+                } else if (
+                    !updatingChecks &&
+                    isChecked &&
+                    albumCheckboxes.all { it.isChecked } &&
+                    !allCheckbox.isChecked
+                ) {
+                    updatingChecks = true
+                    allCheckbox.isChecked = true
+                    updatingChecks = false
+                }
+            }
+        }
+
+        val scrollView = ScrollView(this).apply {
+            addView(choices)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(360))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Choose albums and folders")
+            .setView(scrollView)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save selection", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val allSelected = allCheckbox.isChecked
+                val selected: Set<String> = if (allSelected) {
+                    emptySet()
+                } else {
+                    albumCheckboxes.mapNotNull { checkbox ->
+                        if (checkbox.isChecked) checkbox.tag as? String else null
+                    }.toSet()
+                }
+                saveAlbumSelection(allSelected, selected)
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun saveAlbumSelection(allSelected: Boolean, selected: Set<String>) {
+        val normalizedSelection = if (allSelected) emptySet() else selected.toSet()
+        if (allAlbumsSelected == allSelected && selectedAlbumIds == normalizedSelection) return
+
+        allAlbumsSelected = allSelected
+        selectedAlbumIds = normalizedSelection
+        getSharedPreferences(ALBUM_PREFERENCES, MODE_PRIVATE).edit()
+            .putBoolean(KEY_ALL_ALBUMS, allAlbumsSelected)
+            .putStringSet(KEY_SELECTED_ALBUM_IDS, selectedAlbumIds)
+            .apply()
+        albumsButton.text = albumSelectionLabel()
+        pendingCandidates = emptyList()
+        trashButton.isEnabled = false
+        if (allAlbumsSelected || selectedAlbumIds.isNotEmpty()) {
+            showStatus("Album selection saved. The next scan will use this selection.")
+        } else {
+            showStatus("No albums selected. Choose at least one album before scanning.")
+        }
+
+        val serverUrl = currentServerUrl
+        val userId = currentUserId
+        if (serverUrl != null && userId != null) {
+            database?.close()
+            database = CairnDatabase(
+                this,
+                databaseName(serverUrl, userId, selectedAlbumIds, allAlbumsSelected)
+            )
+            resultText.text = "Album selection changed. The new selection gets its own safe baseline."
+            presenceText.text = ""
+            missingList.removeAllViews()
+            candidateText.text = ""
+            candidateList.removeAllViews()
+        }
+    }
+
+    private fun loadAlbumSelection() {
+        val preferences = getSharedPreferences(ALBUM_PREFERENCES, MODE_PRIVATE)
+        allAlbumsSelected = preferences.getBoolean(KEY_ALL_ALBUMS, true)
+        selectedAlbumIds = preferences.getStringSet(KEY_SELECTED_ALBUM_IDS, emptySet())
+            ?.toSet()
+            .orEmpty()
+    }
+
+    private fun albumSelectionLabel(): String = if (allAlbumsSelected) {
+        "Albums and folders: All"
+    } else {
+        "Albums and folders: ${selectedAlbumIds.size} selected"
+    }
+
     private fun setBusy(busy: Boolean, message: String) {
         connectButton.isEnabled = !busy
+        albumsButton.isEnabled = !busy
         syncButton.isEnabled = !busy && currentApi != null
         trashButton.isEnabled = !busy && pendingCandidates.isNotEmpty()
         showStatus(message)
@@ -337,8 +569,18 @@ class CairnActivity : Activity() {
         if (::statusText.isInitialized) statusText.text = message
     }
 
-    private fun databaseName(serverUrl: String, userId: String): String {
-        val partition = "${serverUrl.trim().trimEnd('/')}|$userId"
+    private fun databaseName(
+        serverUrl: String,
+        userId: String,
+        albumIds: Set<String>,
+        allAlbums: Boolean
+    ): String {
+        val basePartition = "${serverUrl.trim().trimEnd('/')}|$userId"
+        val partition = if (allAlbums) {
+            basePartition
+        } else {
+            "$basePartition|albums:${albumIds.sorted().joinToString(",")}"
+        }
         val digest = MessageDigest.getInstance("SHA-256").digest(partition.toByteArray(Charsets.UTF_8))
         val suffix = digest.take(16).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         return "cairn_$suffix.db"
@@ -384,5 +626,8 @@ class CairnActivity : Activity() {
         const val DAY_MILLIS = 24 * 60 * 60 * 1000L
         const val DELETE_FLOOR = 5
         const val DELETE_CAP = 0.01
+        const val ALBUM_PREFERENCES = "cairn_album_selection"
+        const val KEY_ALL_ALBUMS = "all_albums"
+        const val KEY_SELECTED_ALBUM_IDS = "selected_album_ids"
     }
 }
