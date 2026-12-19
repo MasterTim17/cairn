@@ -400,20 +400,37 @@ class CairnActivity : Activity() {
     }
 
     private fun hasFullMediaPermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= 33) {
+        val hasMediaReadPermission = if (Build.VERSION.SDK_INT >= 33) {
             checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED &&
                 checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
         } else {
             checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }
+        val hasOriginalMediaPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return hasMediaReadPermission && hasOriginalMediaPermission
     }
 
     private fun requestMediaPermission() {
-        val permissions = if (Build.VERSION.SDK_INT >= 33) {
-            arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
-        } else {
-            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        val permissions = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.ACCESS_MEDIA_LOCATION
+            )
+            Build.VERSION.SDK_INT >= 33 -> arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO
+            )
+            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
+        val message = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            "cairn needs photo and video access plus permission to read original media bytes. " +
+                "Android can otherwise redact location metadata, changing the checksum. cairn does not read or store location data."
+        } else {
+            "Full access to photos and videos is required to calculate checksums."
+        }
+        showStatus(message)
         requestPermissions(permissions, MEDIA_PERMISSION_REQUEST)
     }
 
@@ -425,11 +442,11 @@ class CairnActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == MEDIA_PERMISSION_REQUEST) {
             if (hasFullMediaPermission()) {
-                showStatus("Full photo and video access granted. Tap Scan phone library to continue.")
+                showStatus("Full original-media access granted. Tap Scan phone library to continue.")
             } else {
                 showStatus(
-                    "Full access to photos and videos is required. Limited access is unsafe for deletion checks; " +
-                        "change the permission in Android Settings and try again."
+                    "Full photo and video access, including original-media access on Android 10+, is required for reliable checksum matching. " +
+                        "Change the permissions in Android Settings and try again."
                 )
             }
         }

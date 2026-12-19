@@ -1,6 +1,8 @@
 package app.cairn.android
 
 import android.content.Context
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -26,7 +28,17 @@ internal class MediaLibrary(private val context: Context) {
         val hashedItems = ArrayList<HashedMedia>(items.size)
         items.forEachIndexed { index, item ->
             val digest = MessageDigest.getInstance("SHA-1")
-            val stream = context.contentResolver.openInputStream(item.uri)
+            val contentUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                if (context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    throw SecurityException(
+                        "Allow access to photo location metadata so Android can provide original file bytes for checksum matching."
+                    )
+                }
+                MediaStore.setRequireOriginal(item.uri)
+            } else {
+                item.uri
+            }
+            val stream = context.contentResolver.openInputStream(contentUri)
                 ?: throw IllegalStateException("Could not read ${item.name}. Allow full photo and video access, then try again.")
             stream.use { input ->
                 val buffer = ByteArray(BUFFER_SIZE)

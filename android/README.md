@@ -58,7 +58,10 @@ The `Android debug APK` workflow builds the app on GitHub when Android files are
 
 Limited photo-picker access is intentionally rejected because an incomplete
 library could create false deletion candidates; grant full access to photos
-and videos when prompted.
+and videos when prompted. On Android 10 and newer, also allow access to photo
+location metadata. Android may redact that metadata when apps read media; the
+permission lets cairn request the original bytes for exact checksum matching.
+cairn does not read or store location metadata.
 
 The API key needs Immich's `asset.read`, `asset.delete`, `tag.create`, and
 `tag.asset` permissions.
@@ -67,6 +70,9 @@ The API key needs Immich's `asset.read`, `asset.delete`, `tag.create`, and
 
 - Connects to an Immich server with an API key and encrypts the key using the
   Android Keystore.
+- Requests original MediaStore bytes on Android 10+ to prevent location
+  metadata redaction from changing the checksum; it does not inspect or store
+  location data.
 - Lets you select specific MediaStore albums/folders (or scan all of them) and
   hashes only the photos and videos in that selection with SHA1, matching
   Immich's content identity. The default is all albums; selecting none scans
